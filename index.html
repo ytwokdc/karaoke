@@ -81,6 +81,7 @@ dialog input{width:100%;margin:12px 0}
 <button class="btn" id="settingsBtn">API Key</button>
 <button class="btn" id="syncBtn">ดึงเพลงจากช่อง</button>
 <button class="btn" id="otherBtn">ดึงช่องอื่น</button>
+<button class="btn" id="newBtnGmm">ตรวจเพลงใหม่</button>
 <button class="btn primary" id="allOut">ส่งออก songs.xlsx</button>
 </div>
 </header>
@@ -160,7 +161,7 @@ dialog input{width:100%;margin:12px 0}
 </dialog>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
-const HANDLE="@gmmkaraoke",CHANNEL_START=15,CHANNEL_CUT=5;
+const HANDLE="@gmmkaraoke",CHANNEL_START=15,CHANNEL_CUT=5,NEW_SINCE="2026-12-30T00:00:00+07:00";
 const isGmm=s=>!s.label||/gmm|grammy/i.test(s.label);
 const $=id=>document.getElementById(id);
 const ADMIN=new URLSearchParams(location.search).has("admin");
@@ -517,6 +518,62 @@ async function addChannel(){
   $("otherBtn").disabled=false;
 }
 
+async function checkNew(){
+  if(!apiKey){$("settings").showModal();return}
+  if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
+  $("newBtnGmm").disabled=true;
+  try{
+    const base=await readShared();
+    if(!base)throw new Error("อ่าน songs.xlsx ไม่ได้");
+    const known=new Set(base.map(x=>x.id));
+    const since=base.reduce((m,x)=>Math.max(m,Date.parse(x.date)||0),Date.parse(NEW_SINCE));
+    const ch=await api("channels",{part:"contentDetails",forHandle:HANDLE});
+    if(!ch.items?.length)throw new Error("ไม่พบช่อง");
+    const uploads=ch.items[0].contentDetails.relatedPlaylists.uploads;
+    const found=[];
+    let token="",recent=true;
+    do{
+      const page=await api("playlistItems",{part:"snippet,contentDetails",playlistId:uploads,maxResults:50,pageToken:token});
+      recent=false;
+      for(const it of page.items){
+        const t=it.snippet.title,id=it.snippet.resourceId.videoId,date=it.contentDetails.videoPublishedAt;
+        if(!date||Date.parse(date)<since)continue;
+        recent=true;
+        if(known.has(id)||/#gmmkaraoke|\p{Extended_Pictographic}/iu.test(t))continue;
+        known.add(id);
+        const clean=x=>x.replace(/\s*\[[^\[\]]*(3\s*รอบ|มีเสียงร้อง)[^\[\]]*\]/g,"").replace(/^#+/,"").trim();
+        const name=parse(t);
+        found.push({id,title:t,date,song:clean(name.song),artist:clean(name.artist)});
+      }
+      token=page.nextPageToken||"";
+      $("status").textContent="กำลังตรวจ พบ "+found.length+" เพลงใหม่";
+    }while(token&&recent);
+    renderResults();
+    if(!found.length)alert("ไม่มีเพลงใหม่");
+    else{
+      const have=new Set(songs.map(x=>x.id));
+      songs=[...songs,...found.filter(x=>!have.has(x.id))];
+      index=named=null;
+      save("kk_songs",songs);
+      renderResults();
+      if(confirm("พบ "+found.length+" เพลงใหม่ ดาวน์โหลดไฟล์เฉพาะเพลงใหม่หรือไม่"))exportNew(found,base.length);
+    }
+  }catch(e){
+    $("status").textContent="ตรวจไม่สำเร็จ: "+e.message;
+  }
+  $("newBtnGmm").disabled=false;
+}
+
+function exportNew(found,offset){
+  const rows=found.map((s,i)=>({"ลำดับ":offset+i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"ค่าย":"GMM","เริ่มวินาที":"","จบวินาที":"","วันที่อัปโหลด":s.date}));
+  const sheet=XLSX.utils.json_to_sheet(rows);
+  sheet["!cols"]=[8,36,24,60,46,14,12,12,22].map(wch=>({wch}));
+  const book=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book,sheet,"GMM");
+  const day=new Date().toLocaleDateString("sv-SE");
+  XLSX.writeFile(book,"new-songs-"+day+".xlsx",{compression:true});
+}
+
 function exportExcel(){
   if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
   const list=lists[active];
@@ -554,9 +611,9 @@ async function importExcel(file){
 function exportAll(){
   if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
   if(!songs.length){alert("ยังไม่มีรายการเพลง กด อัปเดตเพลง ก่อน");return}
-  const rows=getIndex().map((s,i)=>({"ลำดับ":i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"ค่าย":s.label||"GMM","เริ่มวินาที":s.start||"","จบวินาที":s.end||""}));
+  const rows=getIndex().map((s,i)=>({"ลำดับ":i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"ค่าย":s.label||"GMM","เริ่มวินาที":s.start||"","จบวินาที":s.end||"","วันที่อัปโหลด":s.date||""}));
   const sheet=XLSX.utils.json_to_sheet(rows);
-  sheet["!cols"]=[8,36,24,60,46,14,12,12].map(wch=>({wch}));
+  sheet["!cols"]=[8,36,24,60,46,14,12,12,22].map(wch=>({wch}));
   const book=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book,sheet,"GMM");
   XLSX.writeFile(book,"songs.xlsx",{compression:true});
@@ -574,7 +631,8 @@ async function readShared(){
       const label=String(r["ค่าย"]||"").trim();
       const from=Number(r["เริ่มวินาที"]),end=Number(r["จบวินาที"]);
       const song=String(r["ชื่อเพลง"]??"").trim(),artist=String(r["ศิลปิน"]??"").trim();
-      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"]),...(song&&{song,artist}),...(label&&{label}),...(from>0&&{start:from}),...(end>0&&{end})});
+      const date=String(r["วันที่อัปโหลด"]??"").trim();
+      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"]),...(date&&{date}),...(song&&{song,artist}),...(label&&{label}),...(from>0&&{start:from}),...(end>0&&{end})});
     }
     return found.length?found:null;
   }catch{return null}
@@ -867,6 +925,7 @@ for(const b of document.querySelectorAll("#seg button"))b.onclick=()=>{
 $("adminBar").hidden=!ADMIN;
 $("syncBtn").onclick=sync;
 $("otherBtn").onclick=addChannel;
+$("newBtnGmm").onclick=checkNew;
 $("settingsBtn").onclick=()=>{$("key").value=apiKey;$("settings").showModal()};
 $("closeKey").onclick=()=>$("settings").close();
 $("saveKey").onclick=()=>{apiKey=$("key").value.trim();save("kk_key",apiKey);$("settings").close();if(apiKey&&!songs.length)sync()};
