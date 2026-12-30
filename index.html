@@ -290,7 +290,7 @@ function more(total){
 
 function renderResults(){
   const words=$("search").value.split(/\s+/).map(norm).filter(Boolean);
-  let rows,total;
+  let rows,total,all=[];
   const grouped=field==="artist"||field==="label";
   if(grouped&&!picked){
     const groups=new Map();
@@ -313,9 +313,10 @@ function renderResults(){
   }else{
     const hits=getIndex().filter(s=>picked?s.keys[field]===picked:words.every(w=>s.keys[field].includes(w)));
     total=hits.length;
+    if(picked||words.length)all=hits;
     $("status").textContent=songs.length?"พบ "+total+" จาก "+songs.length+" เพลง":"ยังไม่มีรายการเพลง";
     rows=hits.slice(0,limit).map(s=>{
-      const gmm=isGmm(s),song={id:s.id,title:s.title,start:s.start??(gmm?CHANNEL_START:0),end:s.end,gmm};
+      const gmm=isGmm(s),song=toSong(s);
       return item(s.song,[
         ["play",()=>{playing={list:null,index:-1};play(song)},"เล่น"],
         ["plus",()=>add(song),"เพิ่มเข้า playlist"]
@@ -329,6 +330,14 @@ function renderResults(){
     b.onclick=filterChanged;
     li.append(b);
     rows.unshift(li);
+  }
+  if(all.length){
+    const li=document.createElement("li"),b=document.createElement("button");
+    b.textContent="เพิ่มทั้งหมดเข้า playlist ("+all.length+")";
+    b.className="btn primary grow";
+    b.onclick=()=>addAll(all);
+    li.append(b);
+    rows.splice(picked?1:0,0,li);
   }
   if(total>limit)rows.push(more(total));
   $("results").replaceChildren(...rows);
@@ -353,6 +362,23 @@ function add(song){
   lists[active].items.push({...song});
   persist();
   renderLists();
+}
+
+function toSong(s){
+  const gmm=isGmm(s);
+  return {id:s.id,title:s.title,start:s.start??(gmm?CHANNEL_START:0),end:s.end,gmm};
+}
+
+function addAll(hits){
+  const items=lists[active].items;
+  const have=new Set(items.map(x=>x.id+":"+(x.start||0)));
+  const fresh=hits.map(toSong).filter(x=>!have.has(x.id+":"+(x.start||0)));
+  if(!fresh.length){alert("เพลงทั้งหมดอยู่ใน playlist แล้ว");return}
+  if(fresh.length>200&&!confirm("เพิ่ม "+fresh.length+" เพลงเข้า playlist ใช่หรือไม่"))return;
+  for(const x of fresh)items.push(x);
+  persist();
+  renderLists();
+  alert("เพิ่มแล้ว "+fresh.length+" เพลง");
 }
 
 function renderLists(){
