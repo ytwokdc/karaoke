@@ -80,6 +80,7 @@ dialog input{width:100%;margin:12px 0}
 <div class="row" id="adminBar" hidden>
 <button class="btn" id="settingsBtn">API Key</button>
 <button class="btn" id="syncBtn">ดึงเพลงจากช่อง</button>
+<button class="btn" id="otherBtn">ดึงช่องอื่น</button>
 <button class="btn primary" id="allOut">ส่งออก songs.xlsx</button>
 </div>
 </header>
@@ -200,7 +201,7 @@ async function sync(){
       token=page.nextPageToken||"";
       $("status").textContent="กำลังโหลด "+found.length+" เพลง";
     }while(token);
-    const others=(await readShared()||songs).filter(x=>!isGmm(x));
+    const others=merge(songs,await readShared()).filter(x=>!isGmm(x));
     const extra=new Set(others.map(x=>x.id));
     songs=[...found.filter(x=>!extra.has(x.id)),...others];
     index=null;
@@ -307,7 +308,7 @@ function renderResults(){
     total=hits.length;
     $("status").textContent=songs.length?"พบ "+total+" จาก "+songs.length+" เพลง":"ยังไม่มีรายการเพลง";
     rows=hits.slice(0,limit).map(s=>{
-      const gmm=isGmm(s),song={id:s.id,title:s.title,start:gmm?CHANNEL_START:0,gmm};
+      const gmm=isGmm(s),song={id:s.id,title:s.title,start:s.start??(gmm?CHANNEL_START:0),end:s.end,gmm};
       return item(s.song,[
         ["play",()=>{playing={list:null,index:-1};play(song)},"เล่น"],
         ["plus",()=>add(song),"เพิ่มเข้า playlist"]
@@ -465,6 +466,54 @@ async function addPlaylist(id){
   finally{$("linkBtn").disabled=false}
 }
 
+function merge(local,shared){
+  const map=new Map();
+  for(const x of [...local,...(shared||[])])map.set(x.id+"|"+(x.start||0),x);
+  return [...map.values()];
+}
+
+async function addChannel(){
+  if(!apiKey){$("settings").showModal();return}
+  const link=prompt("ลิงก์ช่อง YouTube")?.trim();
+  if(!link)return;
+  const label=prompt("ชื่อค่าย")?.trim();
+  if(!label||isGmm({label}))return;
+  $("otherBtn").disabled=true;
+  try{
+    const text=decodeURIComponent(link);
+    const id=text.match(/UC[\w-]{22}/)?.[0];
+    const handle=text.match(/@[^\/?#\s]+/)?.[0];
+    if(!id&&!handle)throw new Error("ลิงก์ช่องไม่ถูกต้อง");
+    const ch=await api("channels",{part:"contentDetails",...(id?{id}:{forHandle:handle})});
+    if(!ch.items?.length)throw new Error("ไม่พบช่อง");
+    const uploads=ch.items[0].contentDetails.relatedPlaylists.uploads;
+    const found=[];
+    let token="";
+    do{
+      const page=await api("playlistItems",{part:"snippet",playlistId:uploads,maxResults:50,pageToken:token});
+      for(const it of page.items){
+        const t=it.snippet.title;
+        if(t!=="Private video"&&t!=="Deleted video")found.push({id:it.snippet.resourceId.videoId,title:t,label});
+      }
+      token=page.nextPageToken||"";
+      $("status").textContent="กำลังโหลด "+found.length+" เพลง";
+    }while(token);
+    const shared=await readShared();
+    const gmm=(shared||songs).filter(isGmm);
+    const rest=merge(songs,shared).filter(x=>!isGmm(x)&&x.label!==label);
+    const seen=new Set([...gmm,...rest].map(x=>x.id));
+    const added=found.filter(x=>!seen.has(x.id));
+    songs=[...gmm,...rest,...added];
+    index=null;
+    save("kk_songs",songs);
+    renderResults();
+    alert("เพิ่มค่าย "+label+" "+added.length+" เพลง กด ส่งออก songs.xlsx ได้เลย");
+  }catch(e){
+    $("status").textContent="โหลดไม่สำเร็จ: "+e.message;
+  }
+  $("otherBtn").disabled=false;
+}
+
 function exportExcel(){
   if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
   const list=lists[active];
@@ -472,10 +521,10 @@ function exportExcel(){
   const ids=new Set(songs.filter(isGmm).map(s=>s.id));
   const rows=list.items.map((s,i)=>{
     const {song,artist}=parse(s.title);
-    return {"ลำดับ":i+1,"ชื่อเพลง":song,"ศิลปิน":artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"เริ่มวินาที":s.start,"GMM":s.gmm||ids.has(s.id)?"ใช่":""};
+    return {"ลำดับ":i+1,"ชื่อเพลง":song,"ศิลปิน":artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"เริ่มวินาที":s.start,"GMM":s.gmm||ids.has(s.id)?"ใช่":"","จบวินาที":s.end||""};
   });
   const sheet=XLSX.utils.json_to_sheet(rows);
-  sheet["!cols"]=[8,36,24,60,46,12,8].map(wch=>({wch}));
+  sheet["!cols"]=[8,36,24,60,46,12,8,12].map(wch=>({wch}));
   rows.forEach((r,i)=>{sheet["E"+(i+2)].l={Target:r["ลิงก์"]}});
   const book=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book,sheet,"Playlist");
@@ -491,7 +540,7 @@ async function importExcel(file){
       const id=parseId(String(r["ลิงก์"]||""));
       if(!id)continue;
       const title=String(r["ชื่อคลิป"]||[r["ชื่อเพลง"],r["ศิลปิน"]].filter(Boolean).join(" - ")||id);
-      items.push({id,title,start:Math.max(0,Number(r["เริ่มวินาที"])||0),gmm:r["GMM"]==="ใช่"});
+      items.push({id,title,start:Math.max(0,Number(r["เริ่มวินาที"])||0),gmm:r["GMM"]==="ใช่",end:Number(r["จบวินาที"])||0});
     }
     if(!items.length){alert("ไม่พบคอลัมน์ ลิงก์ ที่ใช้ได้");return}
     addList(file.name.replace(/\.[^.]+$/,""),items);
@@ -502,9 +551,9 @@ async function importExcel(file){
 function exportAll(){
   if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
   if(!songs.length){alert("ยังไม่มีรายการเพลง กด อัปเดตเพลง ก่อน");return}
-  const rows=getIndex().map((s,i)=>({"ลำดับ":i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"ค่าย":s.label||"GMM"}));
+  const rows=getIndex().map((s,i)=>({"ลำดับ":i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"ค่าย":s.label||"GMM","เริ่มวินาที":s.start||"","จบวินาที":s.end||""}));
   const sheet=XLSX.utils.json_to_sheet(rows);
-  sheet["!cols"]=[8,36,24,60,46,14].map(wch=>({wch}));
+  sheet["!cols"]=[8,36,24,60,46,14,12,12].map(wch=>({wch}));
   const book=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book,sheet,"GMM");
   XLSX.writeFile(book,"songs.xlsx",{compression:true});
@@ -520,7 +569,8 @@ async function readShared(){
     for(const r of XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]])){
       const id=parseId(String(r["ลิงก์"]||""));
       const label=String(r["ค่าย"]||"").trim();
-      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"]),...(label&&{label})});
+      const from=Number(r["เริ่มวินาที"]),end=Number(r["จบวินาที"]);
+      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"]),...(label&&{label}),...(from>0&&{start:from}),...(end>0&&{end})});
     }
     return found.length?found:null;
   }catch{return null}
@@ -570,6 +620,15 @@ async function addLink(){
 function watchEnd(){
   if(!ready||!playing.list||!current||player.getPlayerState()!==1)return;
   if(player.getVideoData().video_id!==current.id)return;
+  if(current.end){
+    if(player.getCurrentTime()<current.end)armed=true;
+    else if(armed){
+      armed=false;
+      if(playing.list&&playing.index<playing.list.items.length-1)step(1);
+      else{stopRec();player.pauseVideo()}
+    }
+    return;
+  }
   if(!current.gmm&&!songs.some(s=>s.id===current.id&&isGmm(s)))return;
   const total=player.getDuration();
   if(!total)return;
@@ -801,6 +860,7 @@ for(const b of document.querySelectorAll("#seg button"))b.onclick=()=>{
 };
 $("adminBar").hidden=!ADMIN;
 $("syncBtn").onclick=sync;
+$("otherBtn").onclick=addChannel;
 $("settingsBtn").onclick=()=>{$("key").value=apiKey;$("settings").showModal()};
 $("closeKey").onclick=()=>$("settings").close();
 $("saveKey").onclick=()=>{apiKey=$("key").value.trim();save("kk_key",apiKey);$("settings").close();if(apiKey&&!songs.length)sync()};
