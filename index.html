@@ -93,7 +93,7 @@ dialog input{width:100%;margin:12px 0}
 <button data-f="all">ทั้งหมด</button>
 <button data-f="song">ชื่อเพลง</button>
 <button data-f="artist">ศิลปิน</button>
-<button data-f="label">ค่าย</button>
+<button data-f="label">สังกัด</button>
 </div>
 <ul id="results"></ul>
 </section>
@@ -303,7 +303,7 @@ function renderResults(){
     }
     const hits=[...groups.values()].filter(g=>words.every(w=>g.key.includes(w))).sort((a,b)=>a.name.localeCompare(b.name,"th"));
     total=hits.length;
-    $("status").textContent=field==="label"?"ค่ายเพลง "+total+" ค่าย":"ศิลปิน "+total+" ราย";
+    $("status").textContent=field==="label"?"สังกัด "+total+" สังกัด":"ศิลปิน "+total+" ราย";
     rows=hits.slice(0,limit).map(g=>item(g.name,[["next",()=>{
       picked=g.key;
       limit=200;
@@ -325,7 +325,7 @@ function renderResults(){
   }
   if(picked){
     const li=document.createElement("li"),b=document.createElement("button");
-    b.textContent=field==="label"?"← รายชื่อค่าย":"← รายชื่อศิลปิน";
+    b.textContent=field==="label"?"← รายชื่อสังกัด":"← รายชื่อศิลปิน";
     b.className="btn grow";
     b.onclick=filterChanged;
     li.append(b);
@@ -509,7 +509,7 @@ async function addChannel(){
   if(!apiKey){$("settings").showModal();return}
   const link=prompt("ลิงก์ช่อง YouTube")?.trim();
   if(!link)return;
-  const label=prompt("ชื่อค่าย")?.trim();
+  const label=prompt("ชื่อสังกัด")?.trim();
   if(!label||isGmm({label}))return;
   const only=confirm("ดึงเฉพาะคลิปที่ชื่อมี karaoke หรือ คาราโอเกะ\nตกลง = เฉพาะคาราโอเกะ   ยกเลิก = ทุกคลิป");
   $("otherBtn").disabled=true;
@@ -541,7 +541,7 @@ async function addChannel(){
     index=named=null;
     save("kk_songs",songs);
     renderResults();
-    alert("เพิ่มค่าย "+label+" "+added.length+" เพลง กด ส่งออก songs.xlsx ได้เลย");
+    alert("เพิ่มสังกัด "+label+" "+added.length+" เพลง กด ส่งออก songs.xlsx ได้เลย");
   }catch(e){
     $("status").textContent="โหลดไม่สำเร็จ: "+e.message;
   }
