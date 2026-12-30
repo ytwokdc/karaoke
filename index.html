@@ -160,6 +160,7 @@ dialog input{width:100%;margin:12px 0}
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const HANDLE="@gmmkaraoke",CHANNEL_START=15,CHANNEL_CUT=5;
+const isGmm=s=>!s.label||/gmm|grammy/i.test(s.label);
 const $=id=>document.getElementById(id);
 const ADMIN=new URLSearchParams(location.search).has("admin");
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
@@ -199,7 +200,9 @@ async function sync(){
       token=page.nextPageToken||"";
       $("status").textContent="กำลังโหลด "+found.length+" เพลง";
     }while(token);
-    songs=found;
+    const others=(await readShared()||songs).filter(x=>!isGmm(x));
+    const extra=new Set(others.map(x=>x.id));
+    songs=[...found.filter(x=>!extra.has(x.id)),...others];
     index=null;
     save("kk_songs",songs);
     save("kk_channel",channelId);
@@ -304,11 +307,11 @@ function renderResults(){
     total=hits.length;
     $("status").textContent=songs.length?"พบ "+total+" จาก "+songs.length+" เพลง":"ยังไม่มีรายการเพลง";
     rows=hits.slice(0,limit).map(s=>{
-      const song={id:s.id,title:s.title,start:CHANNEL_START,gmm:true};
+      const gmm=isGmm(s),song={id:s.id,title:s.title,start:gmm?CHANNEL_START:0,gmm};
       return item(s.song,[
         ["play",()=>{playing={list:null,index:-1};play(song)},"เล่น"],
         ["plus",()=>add(song),"เพิ่มเข้า playlist"]
-      ],false,s.artist);
+      ],false,gmm?s.artist:[s.artist,s.label].filter(Boolean).join(" · "));
     });
   }
   if(picked){
@@ -466,7 +469,7 @@ function exportExcel(){
   if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
   const list=lists[active];
   if(!list.items.length){alert("playlist ว่าง");return}
-  const ids=new Set(songs.map(s=>s.id));
+  const ids=new Set(songs.filter(isGmm).map(s=>s.id));
   const rows=list.items.map((s,i)=>{
     const {song,artist}=parse(s.title);
     return {"ลำดับ":i+1,"ชื่อเพลง":song,"ศิลปิน":artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"เริ่มวินาที":s.start,"GMM":s.gmm||ids.has(s.id)?"ใช่":""};
@@ -499,31 +502,37 @@ async function importExcel(file){
 function exportAll(){
   if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
   if(!songs.length){alert("ยังไม่มีรายการเพลง กด อัปเดตเพลง ก่อน");return}
-  const rows=getIndex().map((s,i)=>({"ลำดับ":i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id}));
+  const rows=getIndex().map((s,i)=>({"ลำดับ":i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"ค่าย":s.label||"GMM"}));
   const sheet=XLSX.utils.json_to_sheet(rows);
-  sheet["!cols"]=[8,36,24,60,46].map(wch=>({wch}));
+  sheet["!cols"]=[8,36,24,60,46,14].map(wch=>({wch}));
   const book=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(book,sheet,"GMM");
   XLSX.writeFile(book,"songs.xlsx",{compression:true});
 }
 
-async function loadShared(){
-  if(!window.XLSX)return;
+async function readShared(){
+  if(!window.XLSX)return null;
   try{
     const res=await fetch("songs.xlsx",{cache:"no-cache"});
-    if(!res.ok)return;
+    if(!res.ok)return null;
     const book=XLSX.read(await res.arrayBuffer());
     const found=[];
     for(const r of XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]])){
       const id=parseId(String(r["ลิงก์"]||""));
-      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"])});
+      const label=String(r["ค่าย"]||"").trim();
+      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"]),...(label&&{label})});
     }
-    if(!found.length)return;
-    songs=found;
-    index=null;
-    save("kk_songs",songs);
-    renderResults();
-  }catch{}
+    return found.length?found:null;
+  }catch{return null}
+}
+
+async function loadShared(){
+  const found=await readShared();
+  if(!found)return;
+  songs=found;
+  index=null;
+  save("kk_songs",songs);
+  renderResults();
 }
 
 $("allOut").onclick=exportAll;
@@ -553,7 +562,7 @@ async function addLink(){
   $("linkBtn").disabled=false;
   const title=info?.title||prompt("ชื่อเพลง","")?.trim();
   if(!title)return;
-  const gmm=songs.some(s=>s.id===id)||/@gmmkaraoke$/i.test(info?.author_url||"");
+  const gmm=songs.some(s=>s.id===id&&isGmm(s))||/@gmmkaraoke$/i.test(info?.author_url||"");
   add({id,title,start:gmm?CHANNEL_START:Math.max(0,Number($("linkStart").value)||0),gmm});
   $("link").value="";
 }
@@ -561,7 +570,7 @@ async function addLink(){
 function watchEnd(){
   if(!ready||!playing.list||!current||player.getPlayerState()!==1)return;
   if(player.getVideoData().video_id!==current.id)return;
-  if(!current.gmm&&!songs.some(s=>s.id===current.id))return;
+  if(!current.gmm&&!songs.some(s=>s.id===current.id&&isGmm(s)))return;
   const total=player.getDuration();
   if(!total)return;
   const left=total-player.getCurrentTime();
