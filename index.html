@@ -204,7 +204,7 @@ async function sync(){
     const others=merge(songs,await readShared()).filter(x=>!isGmm(x));
     const extra=new Set(others.map(x=>x.id));
     songs=[...found.filter(x=>!extra.has(x.id)),...others];
-    index=null;
+    index=named=null;
     save("kk_songs",songs);
     save("kk_channel",channelId);
     renderResults();
@@ -216,8 +216,11 @@ async function sync(){
 
 const norm=s=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,"");
 
+let named=null;
 function parse(title){
-  const clean=title.replace(/[\[(【][^\[\]()【】]*karaoke[^\[\]()【】]*[\])】]/gi,"").replace(/^\s*คาราโอเกะ\s*/,"").trim();
+  named??=new Map(songs.filter(x=>x.song).map(x=>[x.title,{song:x.song,artist:x.artist}]));
+  if(named.has(title))return named.get(title);
+  const clean=title.replace(/\s*\|\s*karaoke\s*$/i,"").replace(/[\[(【][^\[\]()【】]*karaoke[^\[\]()【】]*[\])】]/gi,"").replace(/^\s*คาราโอเกะ\s*/,"").trim();
   const m=clean.match(/^(.*)\s[-–—]\s(.*)$/);
   return m?{song:m[1].trim(),artist:m[2].trim()}:{song:clean||title,artist:""};
 }
@@ -504,7 +507,7 @@ async function addChannel(){
     const seen=new Set([...gmm,...rest].map(x=>x.id));
     const added=found.filter(x=>!seen.has(x.id));
     songs=[...gmm,...rest,...added];
-    index=null;
+    index=named=null;
     save("kk_songs",songs);
     renderResults();
     alert("เพิ่มค่าย "+label+" "+added.length+" เพลง กด ส่งออก songs.xlsx ได้เลย");
@@ -570,7 +573,8 @@ async function readShared(){
       const id=parseId(String(r["ลิงก์"]||""));
       const label=String(r["ค่าย"]||"").trim();
       const from=Number(r["เริ่มวินาที"]),end=Number(r["จบวินาที"]);
-      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"]),...(label&&{label}),...(from>0&&{start:from}),...(end>0&&{end})});
+      const song=String(r["ชื่อเพลง"]??"").trim(),artist=String(r["ศิลปิน"]??"").trim();
+      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"]),...(song&&{song,artist}),...(label&&{label}),...(from>0&&{start:from}),...(end>0&&{end})});
     }
     return found.length?found:null;
   }catch{return null}
@@ -579,14 +583,16 @@ async function readShared(){
 async function loadShared(){
   const found=await readShared();
   if(!found)return;
-  songs=found;
-  index=null;
+  const known=new Set(found.map(x=>x.id+"|"+(x.start||0)));
+  songs=ADMIN?[...found,...songs.filter(x=>!isGmm(x)&&!known.has(x.id+"|"+(x.start||0)))]:found;
+  index=named=null;
   save("kk_songs",songs);
   renderResults();
+  renderLists();
 }
 
 $("allOut").onclick=exportAll;
-if(!ADMIN||!songs.length)loadShared();
+loadShared();
 $("xlsxOut").onclick=exportExcel;
 $("xlsxIn").onclick=()=>$("xlsxFile").click();
 $("xlsxFile").onchange=e=>{const f=e.target.files[0];if(f)importExcel(f);e.target.value=""};
