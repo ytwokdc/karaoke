@@ -531,14 +531,16 @@ async function saveFile(t){
       const out=await handle.createWritable();
       await out.write(t.wav);
       await out.close();
+      return true;
     }catch(e){if(e.name!=="AbortError")alert("บันทึกไฟล์ไม่สำเร็จ")}
-    return;
+    return false;
   }
   const a=document.createElement("a");
   a.href=URL.createObjectURL(t.wav);
   a.download=name;
   a.click();
   setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  return true;
 }
 
 function showDone(t){
@@ -546,7 +548,7 @@ function showDone(t){
   if(player.pauseVideo)player.pauseVideo();
   $("doneName").textContent=label(t.song.title);
   $("donePlayer").src=URL.createObjectURL(t.wav);
-  $("doneSave").onclick=()=>saveFile(t);
+  $("doneSave").onclick=async()=>{if(await saveFile(t))$("done").close()};
   if(!$("done").open)$("done").showModal();
 }
 
