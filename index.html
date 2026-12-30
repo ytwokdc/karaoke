@@ -29,7 +29,10 @@ input[type=range]{padding:0;border:0;accent-color:var(--accent);min-width:80px}
 button.rec{background:#d92d20;border-color:#d92d20;color:#fff}
 .mix{display:flex;gap:6px;align-items:center;flex:1}
 .mix input{flex:1;min-width:0}
-#takes{min-height:90px}
+#takes{min-height:140px}
+#takes li.new{background:#ff4f8b22}
+main>section:nth-child(2){overflow-y:auto}
+#stage{flex:none}
 .mute{color:var(--mute);font-size:13px}
 #stage{background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;width:100%}
 #stage iframe{width:100%;height:100%;border:0;display:block}
@@ -107,6 +110,14 @@ dialog input{width:100%;margin:10px 0}
 </div>
 </section>
 </main>
+<dialog id="done">
+<div id="doneName"></div>
+<audio id="donePlayer" controls style="width:100%;margin:10px 0"></audio>
+<div class="row">
+<button id="doneSave" class="primary">⬇ โหลดเก็บในเครื่อง</button>
+<button id="doneClose">ปิด</button>
+</div>
+</dialog>
 <dialog id="settings">
 <div>YouTube Data API Key</div>
 <input id="key" type="password" autocomplete="off">
@@ -470,9 +481,14 @@ function stopRec(){
 async function saveTake(take){
   try{
     const wav=await toWav(new Blob(take.chunks,{type:take.recorder.mimeType}));
-    await store("readwrite",s=>s.put({id:Date.now(),song:take.song,offset:take.offset,wav}));
-    renderTakes();
-  }catch{alert("บันทึกเสียงไม่สำเร็จ")}
+    const item={id:Date.now(),song:take.song,offset:take.offset,wav};
+    try{await store("readwrite",s=>s.put(item))}
+    catch{alert("เก็บในรายการไม่ได้ กรุณาโหลดไฟล์เก็บไว้")}
+    showDone(item);
+    await renderTakes();
+    const first=$("takes").firstElementChild;
+    if(first){first.classList.add("new");first.scrollIntoView({block:"nearest"})}
+  }catch{alert("บันทึกเสียงไม่สำเร็จ ให้รอเพลงเริ่มเล่นก่อนกดหยุด")}
 }
 
 function startReplay(take){
@@ -507,6 +523,36 @@ setInterval(()=>{
   if(replay&&!voice.paused&&Math.abs(voice.currentTime-voiceTime())>.25)voice.currentTime=Math.max(0,voiceTime());
 },1000);
 
+async function saveFile(t){
+  const name=label(t.song.title).replace(/[\\/:*?"<>|]/g,"")+" - vocal.wav";
+  if(window.showSaveFilePicker){
+    try{
+      const handle=await showSaveFilePicker({suggestedName:name,types:[{description:"WAV",accept:{"audio/wav":[".wav"]}}]});
+      const out=await handle.createWritable();
+      await out.write(t.wav);
+      await out.close();
+    }catch(e){if(e.name!=="AbortError")alert("บันทึกไฟล์ไม่สำเร็จ")}
+    return;
+  }
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(t.wav);
+  a.download=name;
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+function showDone(t){
+  if(document.fullscreenElement)document.exitFullscreen();
+  if(player.pauseVideo)player.pauseVideo();
+  $("doneName").textContent=label(t.song.title);
+  $("donePlayer").src=URL.createObjectURL(t.wav);
+  $("doneSave").onclick=()=>saveFile(t);
+  if(!$("done").open)$("done").showModal();
+}
+
+$("doneClose").onclick=()=>$("done").close();
+$("done").onclose=()=>{$("donePlayer").pause();URL.revokeObjectURL($("donePlayer").src)};
+
 async function renderTakes(){
   try{
     const takes=(await store("readonly",s=>s.getAll())).reverse();
@@ -514,13 +560,7 @@ async function renderTakes(){
       const when=new Date(t.id).toLocaleString("th-TH",{dateStyle:"short",timeStyle:"short"});
       return item(label(t.song.title)+" ("+when+")",[
         ["▶",()=>startReplay(t),"ฟังพร้อมดนตรี"],
-        ["⬇",()=>{
-          const a=document.createElement("a");
-          a.href=URL.createObjectURL(t.wav);
-          a.download=label(t.song.title).replace(/[\\/:*?"<>|]/g,"")+" - vocal.wav";
-          a.click();
-          setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-        },"ดาวน์โหลดเสียงร้อง"],
+        ["⬇ โหลด",()=>saveFile(t),"บันทึกลงเครื่อง"],
         ["✕",async()=>{
           if(!confirm("ลบเสียงที่บันทึกนี้ ?"))return;
           if(replay?.id===t.id)stopReplay();
