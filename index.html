@@ -25,6 +25,11 @@ li span{flex:1;min-width:0;font-size:14px;overflow-wrap:anywhere}
 li button{padding:4px 8px}
 li.on span{color:var(--accent);font-weight:600}
 .num{width:62px}
+input[type=range]{padding:0;border:0;accent-color:var(--accent);min-width:80px}
+button.rec{background:#d92d20;border-color:#d92d20;color:#fff}
+.mix{display:flex;gap:6px;align-items:center;flex:1}
+.mix input{flex:1;min-width:0}
+#takes{min-height:90px}
 .mute{color:var(--mute);font-size:13px}
 #stage{background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;width:100%}
 #stage iframe{width:100%;height:100%;border:0;display:block}
@@ -65,12 +70,24 @@ dialog input{width:100%;margin:10px 0}
 <button id="restartBtn">↺ เริ่มใหม่</button>
 <button id="nextBtn" class="primary">ถัดไป ⏭</button>
 <button id="fullBtn">⛶ เต็มจอ</button>
+<button id="recBtn">⏺ บันทึกเสียง</button>
 </div>
 <div class="row">
 <input id="link" class="grow" placeholder="วางลิงก์ YouTube">
 <input id="linkStart" class="num" type="number" min="0" value="0" title="เริ่มวินาทีที่">
 <button id="linkBtn">＋ เพิ่ม</button>
 </div>
+<div class="row mute">
+<button id="monBtn">🎧 ฟังเสียงตัวเอง</button>
+<label class="mix">ความดังไมค์<input id="micVol" type="range" min="0" max="200" value="100"></label>
+</div>
+<div>เสียงที่บันทึกไว้</div>
+<div class="row mute">
+<label class="mix">ดนตรี<input id="musicVol" type="range" min="0" max="100" value="70"></label>
+<label class="mix">เสียงร้อง<input id="voiceVol" type="range" min="0" max="100" value="100"></label>
+<label class="mix">จังหวะ<input id="sync" type="range" min="-500" max="500" step="10" value="0"><span id="syncVal">0 ms</span></label>
+</div>
+<ul id="takes"></ul>
 </section>
 <section>
 <div class="row">
@@ -83,6 +100,11 @@ dialog input{width:100%;margin:10px 0}
 <button id="playBtn" class="primary">▶ เล่นทั้งหมด</button>
 </div>
 <ul id="queue"></ul>
+<div class="row">
+<button id="exportBtn" class="grow">⬇ สำรอง playlist</button>
+<button id="importBtn" class="grow">⬆ นำเข้า playlist</button>
+<input id="file" type="file" accept=".json,application/json" hidden>
+</div>
 </section>
 </main>
 <dialog id="settings">
@@ -94,7 +116,7 @@ dialog input{width:100%;margin:10px 0}
 </div>
 </dialog>
 <script>
-const HANDLE="@gmmkaraoke",CHANNEL_START=15;
+const HANDLE="@gmmkaraoke",CHANNEL_START=15,CHANNEL_CUT=5;
 const $=id=>document.getElementById(id);
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{$("status").textContent="บันทึกข้อมูลในเครื่องไม่สำเร็จ"}};
@@ -104,7 +126,7 @@ let songs=load("kk_songs",[]);
 let channelId=load("kk_channel","");
 let lists=load("kk_lists",[{name:"Playlist 1",items:[]}]);
 let active=Math.min(load("kk_active",0),lists.length-1);
-let player,ready=false,pending=null,current=null,playing={list:null,index:-1},errors=0;
+let player,ready=false,pending=null,current=null,playing={list:null,index:-1},errors=0,armed=false;
 
 async function api(path,params){
   const res=await fetch("https://www.googleapis.com/youtube/v3/"+path+"?"+new URLSearchParams({...params,key:apiKey}));
@@ -216,7 +238,7 @@ function renderResults(){
     total=hits.length;
     $("status").textContent=songs.length?"พบ "+total+" จาก "+songs.length+" เพลง":"ยังไม่มีรายการเพลง";
     rows=hits.slice(0,limit).map(s=>{
-      const song={id:s.id,title:s.title,start:CHANNEL_START};
+      const song={id:s.id,title:s.title,start:CHANNEL_START,gmm:true};
       return item(s.artist?s.song+" - "+s.artist:s.song,[
         ["▶",()=>{playing={list:null,index:-1};play(song)},"เล่น"],
         ["＋",()=>add(song),"เพิ่มเข้า playlist"]
@@ -277,7 +299,10 @@ function remove(i){
 }
 
 function play(song){
+  stopRec();
+  stopReplay();
   current=song;
+  armed=false;
   $("now").textContent=label(song.title);
   renderLists();
   if(!ready){pending=song;return}
@@ -316,11 +341,227 @@ async function addLink(){
     if(!v){alert("ไม่พบคลิป");return}
     if(!v.status.embeddable){alert("คลิปนี้ไม่อนุญาตให้เล่นนอก YouTube");return}
     const start=v.snippet.channelId===channelId?CHANNEL_START:Math.max(0,Number($("linkStart").value)||0);
-    add({id,title:v.snippet.title,start});
+    add({id,title:v.snippet.title,start,gmm:v.snippet.channelId===channelId});
     $("link").value="";
     $("linkStart").value=0;
   }catch(e){alert("เพิ่มไม่สำเร็จ: "+e.message)}
 }
+
+function watchEnd(){
+  if(!ready||!playing.list||!current||player.getPlayerState()!==1)return;
+  if(player.getVideoData().video_id!==current.id)return;
+  if(!current.gmm&&!songs.some(s=>s.id===current.id))return;
+  const total=player.getDuration();
+  if(!total)return;
+  const left=total-player.getCurrentTime();
+  if(left>CHANNEL_CUT)armed=true;
+  else if(armed){armed=false;step(1)}
+}
+setInterval(watchEnd,250);
+
+function exportLists(){
+  const ids=new Set(songs.map(s=>s.id));
+  const data={app:"karaoke",lists:lists.map(l=>({name:l.name,items:l.items.map(s=>({...s,gmm:!!(s.gmm||ids.has(s.id))}))}))};
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:"application/json"}));
+  a.download="karaoke-playlist-"+new Date().toLocaleDateString("sv-SE")+".json";
+  a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+}
+
+async function importLists(file){
+  try{
+    const data=JSON.parse(await file.text());
+    if(data.app!=="karaoke"||!Array.isArray(data.lists))throw new Error();
+    const added=data.lists.map(l=>({
+      name:String(l.name),
+      items:l.items.filter(s=>/^[\w-]{11}$/.test(s.id)).map(s=>({id:s.id,title:String(s.title),start:Math.max(0,Number(s.start)||0),gmm:!!s.gmm}))
+    }));
+    if(!added.length)throw new Error();
+    let count=0;
+    for(const l of added){
+      if(lists.some(x=>x.name===l.name&&JSON.stringify(x.items.map(s=>s.id))===JSON.stringify(l.items.map(s=>s.id))))continue;
+      const empty=lists.findIndex(x=>x.name===l.name&&!x.items.length);
+      if(empty>=0){lists[empty].items=l.items;active=empty;count++;continue}
+      let name=l.name,n=2;
+      while(lists.some(x=>x.name===name))name=l.name+" ("+n+++")";
+      lists.push({name,items:l.items});
+      active=lists.length-1;
+      count++;
+    }
+    persist();
+    renderLists();
+    alert(count?"นำเข้าแล้ว "+count+" playlist":"มี playlist เหล่านี้อยู่แล้ว");
+  }catch{alert("ไฟล์ไม่ถูกต้อง")}
+}
+
+$("exportBtn").onclick=exportLists;
+$("importBtn").onclick=()=>$("file").click();
+$("file").onchange=e=>{const f=e.target.files[0];if(f)importLists(f);e.target.value=""};
+
+let rec=null,replay=null,db=null;
+const voice=new Audio();
+
+function store(mode,fn){
+  db??=new Promise((ok,no)=>{
+    const r=indexedDB.open("karaoke",1);
+    r.onupgradeneeded=()=>r.result.createObjectStore("takes",{keyPath:"id"});
+    r.onsuccess=()=>ok(r.result);
+    r.onerror=()=>no(r.error);
+  });
+  return db.then(d=>new Promise((ok,no)=>{
+    const tx=d.transaction("takes",mode),req=fn(tx.objectStore("takes"));
+    tx.oncomplete=()=>ok(req.result);
+    tx.onerror=tx.onabort=()=>no(tx.error);
+  }));
+}
+
+async function toWav(blob){
+  const ctx=new AudioContext();
+  const buf=await ctx.decodeAudioData(await blob.arrayBuffer());
+  ctx.close();
+  const data=buf.getChannelData(0),view=new DataView(new ArrayBuffer(44+data.length*2));
+  const text=(o,s)=>[...s].forEach((c,i)=>view.setUint8(o+i,c.charCodeAt(0)));
+  text(0,"RIFF");view.setUint32(4,36+data.length*2,true);text(8,"WAVEfmt ");
+  view.setUint32(16,16,true);view.setUint16(20,1,true);view.setUint16(22,1,true);
+  view.setUint32(24,buf.sampleRate,true);view.setUint32(28,buf.sampleRate*2,true);
+  view.setUint16(32,2,true);view.setUint16(34,16,true);
+  text(36,"data");view.setUint32(40,data.length*2,true);
+  data.forEach((v,i)=>view.setInt16(44+i*2,Math.max(-1,Math.min(1,v))*32767,true));
+  return new Blob([view],{type:"audio/wav"});
+}
+
+async function toggleRec(){
+  if(rec){stopRec();return}
+  if(!current||!ready){alert("เลือกเพลงก่อน");return}
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}})}
+  catch{alert("ใช้ไมโครโฟนไม่ได้");return}
+  play(current);
+  const take={stream,song:current,offset:current.start,chunks:[],recorder:new MediaRecorder(stream)};
+  take.recorder.ondataavailable=e=>take.chunks.push(e.data);
+  take.recorder.onstop=()=>saveTake(take);
+  rec=take;
+  $("recBtn").classList.add("rec");
+  $("recBtn").textContent="⏹ หยุดบันทึก";
+}
+
+function onRecState(state){
+  if(!rec)return;
+  const r=rec.recorder;
+  if(state===1){
+    if(player.getVideoData().video_id!==rec.song.id)return;
+    if(r.state==="inactive"){rec.offset=player.getCurrentTime();r.start()}
+    else if(r.state==="paused")r.resume();
+  }else if(state===0)stopRec();
+  else if((state===2||state===3)&&r.state==="recording")r.pause();
+}
+
+function stopRec(){
+  if(!rec)return;
+  const take=rec;
+  rec=null;
+  $("recBtn").classList.remove("rec");
+  $("recBtn").textContent="⏺ บันทึกเสียง";
+  if(take.recorder.state!=="inactive")take.recorder.stop();
+  take.stream.getTracks().forEach(t=>t.stop());
+}
+
+async function saveTake(take){
+  try{
+    const wav=await toWav(new Blob(take.chunks,{type:take.recorder.mimeType}));
+    await store("readwrite",s=>s.put({id:Date.now(),song:take.song,offset:take.offset,wav}));
+    renderTakes();
+  }catch{alert("บันทึกเสียงไม่สำเร็จ")}
+}
+
+function startReplay(take){
+  playing={list:null,index:-1};
+  play(take.song);
+  replay=take;
+  voice.src=URL.createObjectURL(take.wav);
+  voice.volume=$("voiceVol").value/100;
+  player.setVolume(Number($("musicVol").value));
+  player.loadVideoById({videoId:take.song.id,startSeconds:take.offset});
+}
+
+function voiceTime(){return player.getCurrentTime()-replay.offset+$("sync").value/1000}
+
+function onReplayState(state){
+  if(!replay)return;
+  if(state===1&&player.getVideoData().video_id===replay.song.id){
+    voice.currentTime=Math.max(0,voiceTime());
+    voice.play().catch(()=>{});
+  }else voice.pause();
+}
+
+function stopReplay(){
+  if(!replay)return;
+  replay=null;
+  voice.pause();
+  URL.revokeObjectURL(voice.src);
+  player.setVolume(100);
+}
+
+setInterval(()=>{
+  if(replay&&!voice.paused&&Math.abs(voice.currentTime-voiceTime())>.25)voice.currentTime=Math.max(0,voiceTime());
+},1000);
+
+async function renderTakes(){
+  try{
+    const takes=(await store("readonly",s=>s.getAll())).reverse();
+    $("takes").replaceChildren(...takes.map(t=>{
+      const when=new Date(t.id).toLocaleString("th-TH",{dateStyle:"short",timeStyle:"short"});
+      return item(label(t.song.title)+" ("+when+")",[
+        ["▶",()=>startReplay(t),"ฟังพร้อมดนตรี"],
+        ["⬇",()=>{
+          const a=document.createElement("a");
+          a.href=URL.createObjectURL(t.wav);
+          a.download=label(t.song.title).replace(/[\\/:*?"<>|]/g,"")+" - vocal.wav";
+          a.click();
+          setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+        },"ดาวน์โหลดเสียงร้อง"],
+        ["✕",async()=>{
+          if(!confirm("ลบเสียงที่บันทึกนี้ ?"))return;
+          if(replay?.id===t.id)stopReplay();
+          await store("readwrite",s=>s.delete(t.id));
+          renderTakes();
+        },"ลบ"]
+      ]);
+    }));
+  }catch{$("takes").replaceChildren()}
+}
+
+let mon=null,monBusy=false;
+
+async function toggleMon(){
+  if(monBusy)return;
+  if(mon){
+    mon.stream.getTracks().forEach(t=>t.stop());
+    mon.ctx.close();
+    mon=null;
+  }else{
+    monBusy=true;
+    try{
+      const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false,latency:0}});
+      const ctx=new AudioContext({latencyHint:"interactive"}),gain=ctx.createGain();
+      gain.gain.value=$("micVol").value/100;
+      ctx.createMediaStreamSource(stream).connect(gain).connect(ctx.destination);
+      await ctx.resume();
+      mon={stream,ctx,gain};
+    }catch{alert("ใช้ไมโครโฟนไม่ได้")}
+    monBusy=false;
+  }
+  $("monBtn").classList.toggle("primary",!!mon);
+}
+
+$("monBtn").onclick=toggleMon;
+$("micVol").oninput=e=>{if(mon)mon.gain.gain.value=e.target.value/100};
+$("recBtn").onclick=toggleRec;
+$("musicVol").oninput=e=>{if(replay)player.setVolume(Number(e.target.value))};
+$("voiceVol").oninput=e=>{voice.volume=e.target.value/100};
+$("sync").oninput=e=>{$("syncVal").textContent=e.target.value+" ms";if(replay&&!voice.paused)voice.currentTime=Math.max(0,voiceTime())};
+renderTakes();
 
 window.onYouTubeIframeAPIReady=()=>{
   player=new YT.Player("player",{
@@ -328,6 +569,8 @@ window.onYouTubeIframeAPIReady=()=>{
     events:{
       onReady:()=>{ready=true;if(pending){play(pending);pending=null}},
       onStateChange:e=>{
+        onRecState(e.data);
+        onReplayState(e.data);
         if(e.data===YT.PlayerState.PLAYING)errors=0;
         if(e.data===YT.PlayerState.ENDED&&playing.list)step(1);
       },
