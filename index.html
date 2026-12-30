@@ -76,7 +76,7 @@ dialog input{width:100%;margin:10px 0}
 <button id="recBtn">⏺ บันทึกเสียง</button>
 </div>
 <div class="row">
-<input id="link" class="grow" placeholder="วางลิงก์ YouTube">
+<input id="link" class="grow" placeholder="วางลิงก์คลิป หรือ playlist">
 <input id="linkStart" class="num" type="number" min="0" value="0" title="เริ่มวินาทีที่">
 <button id="linkBtn">＋ เพิ่ม</button>
 </div>
@@ -106,6 +106,9 @@ dialog input{width:100%;margin:10px 0}
 <div class="row">
 <button id="exportBtn" class="grow">⬇ สำรอง playlist</button>
 <button id="importBtn" class="grow">⬆ นำเข้า playlist</button>
+<button id="xlsxOut" class="grow">⬇ ส่งออก Excel</button>
+<button id="xlsxIn" class="grow">⬆ นำเข้า Excel</button>
+<input id="xlsxFile" type="file" accept=".xlsx,.xls" hidden>
 <input id="file" type="file" accept=".json,application/json" hidden>
 </div>
 </section>
@@ -126,6 +129,7 @@ dialog input{width:100%;margin:10px 0}
 <button id="closeKey">ปิด</button>
 </div>
 </dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script>
 const HANDLE="@gmmkaraoke",CHANNEL_START=15,CHANNEL_CUT=5;
 const $=id=>document.getElementById(id);
@@ -342,7 +346,93 @@ function parseId(url){
   }catch{return null}
 }
 
+function parseList(url){
+  try{
+    const u=new URL(url.trim());
+    const id=u.searchParams.get("list")||"";
+    return /(^|\.)youtube\.com$/.test(u.hostname)&&/^(PL|UU|OL|FL)[\w-]+$/.test(id)?id:null;
+  }catch{return null}
+}
+
+function addList(name,items){
+  let title=name,n=2;
+  while(lists.some(l=>l.name===title))title=name+" ("+n+++")";
+  lists.push({name:title,items});
+  active=lists.length-1;
+  persist();
+  renderLists();
+}
+
+async function addPlaylist(id){
+  if(!apiKey){$("settings").showModal();return}
+  $("linkBtn").disabled=true;
+  try{
+    if(!channelId){
+      const ch=await api("channels",{part:"id",forHandle:HANDLE});
+      channelId=ch.items?.[0]?.id||"";
+    }
+    const info=await api("playlists",{part:"snippet",id});
+    const items=[];
+    let token="";
+    do{
+      const page=await api("playlistItems",{part:"snippet",playlistId:id,maxResults:50,pageToken:token});
+      for(const it of page.items){
+        const s=it.snippet;
+        if(!s.videoOwnerChannelId)continue;
+        const gmm=s.videoOwnerChannelId===channelId;
+        items.push({id:s.resourceId.videoId,title:s.title,start:gmm?CHANNEL_START:Math.max(0,Number($("linkStart").value)||0),gmm});
+      }
+      token=page.nextPageToken||"";
+    }while(token);
+    if(!items.length){alert("ไม่พบเพลงใน playlist");return}
+    addList(info.items?.[0]?.snippet.title||"Playlist",items);
+    $("link").value="";
+    alert("เพิ่มแล้ว "+items.length+" เพลง");
+  }catch(e){alert("เพิ่มไม่สำเร็จ: "+e.message)}
+  finally{$("linkBtn").disabled=false}
+}
+
+function exportExcel(){
+  if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
+  const list=lists[active];
+  if(!list.items.length){alert("playlist ว่าง");return}
+  const ids=new Set(songs.map(s=>s.id));
+  const rows=list.items.map((s,i)=>{
+    const {song,artist}=parse(s.title);
+    return {"ลำดับ":i+1,"ชื่อเพลง":song,"ศิลปิน":artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id,"เริ่มวินาที":s.start,"GMM":s.gmm||ids.has(s.id)?"ใช่":""};
+  });
+  const sheet=XLSX.utils.json_to_sheet(rows);
+  sheet["!cols"]=[8,36,24,60,46,12,8].map(wch=>({wch}));
+  rows.forEach((r,i)=>{sheet["E"+(i+2)].l={Target:r["ลิงก์"]}});
+  const book=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book,sheet,"Playlist");
+  XLSX.writeFile(book,list.name.replace(/[\\/:*?"<>|]/g,"")+".xlsx");
+}
+
+async function importExcel(file){
+  if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
+  try{
+    const book=XLSX.read(await file.arrayBuffer());
+    const items=[];
+    for(const r of XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]])){
+      const id=parseId(String(r["ลิงก์"]||""));
+      if(!id)continue;
+      const title=String(r["ชื่อคลิป"]||[r["ชื่อเพลง"],r["ศิลปิน"]].filter(Boolean).join(" - ")||id);
+      items.push({id,title,start:Math.max(0,Number(r["เริ่มวินาที"])||0),gmm:r["GMM"]==="ใช่"});
+    }
+    if(!items.length){alert("ไม่พบคอลัมน์ ลิงก์ ที่ใช้ได้");return}
+    addList(file.name.replace(/\.[^.]+$/,""),items);
+    alert("นำเข้าแล้ว "+items.length+" เพลง");
+  }catch{alert("ไฟล์ไม่ถูกต้อง")}
+}
+
+$("xlsxOut").onclick=exportExcel;
+$("xlsxIn").onclick=()=>$("xlsxFile").click();
+$("xlsxFile").onchange=e=>{const f=e.target.files[0];if(f)importExcel(f);e.target.value=""};
+
 async function addLink(){
+  const list=parseList($("link").value);
+  if(list&&(!parseId($("link").value)||confirm("เพิ่มทั้ง playlist ?\nกด ยกเลิก เพื่อเพิ่มเฉพาะคลิปนี้"))){addPlaylist(list);return}
   const id=parseId($("link").value);
   if(!id){alert("ลิงก์ไม่ถูกต้อง");return}
   if(!apiKey){$("settings").showModal();return}
