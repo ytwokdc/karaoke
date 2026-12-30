@@ -93,6 +93,7 @@ dialog input{width:100%;margin:12px 0}
 <button data-f="all">ทั้งหมด</button>
 <button data-f="song">ชื่อเพลง</button>
 <button data-f="artist">ศิลปิน</button>
+<button data-f="label">ค่าย</button>
 </div>
 <ul id="results"></ul>
 </section>
@@ -233,7 +234,7 @@ let index=null,picked="",limit=200;
 function getIndex(){
   index??=songs.map(s=>{
     const {song,artist}=parse(s.title);
-    return {...s,song,artist,keys:{all:norm(s.title),song:norm(song),artist:norm(artist)}};
+    return {...s,song,artist,keys:{all:norm(s.title),song:norm(song),artist:norm(artist),label:norm(s.label||"GMM")}};
   }).sort((a,b)=>a.song.localeCompare(b.song,"th"));
   return index;
 }
@@ -290,17 +291,19 @@ function more(total){
 function renderResults(){
   const words=$("search").value.split(/\s+/).map(norm).filter(Boolean);
   let rows,total;
-  if(field==="artist"&&!picked){
+  const grouped=field==="artist"||field==="label";
+  if(grouped&&!picked){
     const groups=new Map();
     for(const s of getIndex()){
-      if(!s.artist)continue;
-      const g=groups.get(s.keys.artist)||{name:s.artist,key:s.keys.artist,count:0};
+      const name=field==="label"?s.label||"GMM":s.artist;
+      if(!name)continue;
+      const g=groups.get(s.keys[field])||{name,key:s.keys[field],count:0};
       g.count++;
       groups.set(g.key,g);
     }
     const hits=[...groups.values()].filter(g=>words.every(w=>g.key.includes(w))).sort((a,b)=>a.name.localeCompare(b.name,"th"));
     total=hits.length;
-    $("status").textContent="ศิลปิน "+total+" ราย";
+    $("status").textContent=field==="label"?"ค่ายเพลง "+total+" ค่าย":"ศิลปิน "+total+" ราย";
     rows=hits.slice(0,limit).map(g=>item(g.name,[["next",()=>{
       picked=g.key;
       limit=200;
@@ -308,7 +311,7 @@ function renderResults(){
       $("results").scrollTop=0;
     },"ดูเพลง"]],false,g.count+" เพลง"));
   }else{
-    const hits=getIndex().filter(s=>picked?s.keys.artist===picked:words.every(w=>s.keys[field].includes(w)));
+    const hits=getIndex().filter(s=>picked?s.keys[field]===picked:words.every(w=>s.keys[field].includes(w)));
     total=hits.length;
     $("status").textContent=songs.length?"พบ "+total+" จาก "+songs.length+" เพลง":"ยังไม่มีรายการเพลง";
     rows=hits.slice(0,limit).map(s=>{
@@ -321,7 +324,7 @@ function renderResults(){
   }
   if(picked){
     const li=document.createElement("li"),b=document.createElement("button");
-    b.textContent="← รายชื่อศิลปิน";
+    b.textContent=field==="label"?"← รายชื่อค่าย":"← รายชื่อศิลปิน";
     b.className="btn grow";
     b.onclick=filterChanged;
     li.append(b);
