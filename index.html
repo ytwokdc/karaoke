@@ -91,7 +91,6 @@ dialog input{width:100%;margin:12px 0}
 <button data-f="all">ทั้งหมด</button>
 <button data-f="song">ชื่อเพลง</button>
 <button data-f="artist">ศิลปิน</button>
-<button data-f="list">รายชื่อศิลปิน</button>
 </div>
 <ul id="results"></ul>
 </section>
@@ -221,7 +220,7 @@ function parse(title){
 
 const label=title=>{const {song,artist}=parse(title);return artist?song+" - "+artist:song};
 
-let index=null,artistMode=false,picked="",limit=200;
+let index=null,picked="",limit=200;
 
 function getIndex(){
   index??=songs.map(s=>{
@@ -283,7 +282,7 @@ function more(total){
 function renderResults(){
   const words=$("search").value.split(/\s+/).map(norm).filter(Boolean);
   let rows,total;
-  if(artistMode){
+  if(field==="artist"&&!picked){
     const groups=new Map();
     for(const s of getIndex()){
       if(!s.artist)continue;
@@ -295,12 +294,10 @@ function renderResults(){
     total=hits.length;
     $("status").textContent="ศิลปิน "+total+" ราย";
     rows=hits.slice(0,limit).map(g=>item(g.name,[["next",()=>{
-      artistMode=false;
       picked=g.key;
       limit=200;
-      setField("artist");
-      $("search").value=g.name;
       renderResults();
+      $("results").scrollTop=0;
     },"ดูเพลง"]],false,g.count+" เพลง"));
   }else{
     const hits=getIndex().filter(s=>picked?s.keys.artist===picked:words.every(w=>s.keys[field].includes(w)));
@@ -314,9 +311,17 @@ function renderResults(){
       ],false,s.artist);
     });
   }
+  if(picked){
+    const li=document.createElement("li"),b=document.createElement("button");
+    b.textContent="← รายชื่อศิลปิน";
+    b.className="btn grow";
+    b.onclick=filterChanged;
+    li.append(b);
+    rows.unshift(li);
+  }
   if(total>limit)rows.push(more(total));
   $("results").replaceChildren(...rows);
-  for(const b of document.querySelectorAll("#seg button"))b.classList.toggle("on",b.dataset.f===(artistMode?"list":field));
+  for(const b of document.querySelectorAll("#seg button"))b.classList.toggle("on",b.dataset.f===field);
 }
 
 function setField(f){field=f}
@@ -782,9 +787,7 @@ window.onYouTubeIframeAPIReady=()=>{
 
 $("search").oninput=filterChanged;
 for(const b of document.querySelectorAll("#seg button"))b.onclick=()=>{
-  artistMode=b.dataset.f==="list";
-  if(!artistMode)setField(b.dataset.f);
-  else $("search").value="";
+  setField(b.dataset.f);
   filterChanged();
 };
 $("adminBar").hidden=!ADMIN;
