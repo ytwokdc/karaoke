@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Karaoke</title>
+<style>
+:root{--bg:#12101a;--panel:#1d1a29;--line:#322d45;--text:#f3f1f8;--mute:#a49fb8;--accent:#ff4f8b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:"Segoe UI",Tahoma,sans-serif;height:100vh;display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;justify-content:space-between;align-items:center;padding:12px 18px;border-bottom:1px solid var(--line)}
+h1{font-size:20px;color:var(--accent)}
+main{flex:1;display:grid;grid-template-columns:minmax(300px,1fr) minmax(420px,1.7fr) minmax(300px,1fr);gap:12px;padding:12px;min-height:0}
+section{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;display:flex;flex-direction:column;gap:10px;min-height:0}
+input,select,button{font:inherit;font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+button{cursor:pointer;white-space:nowrap}
+button:hover{border-color:var(--accent)}
+.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.grow{flex:1;min-width:0}
+ul{list-style:none;overflow-y:auto;flex:1;min-height:0}
+li{display:flex;gap:6px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line)}
+li span{flex:1;min-width:0;font-size:14px;overflow-wrap:anywhere}
+li button{padding:4px 8px}
+li.on span{color:var(--accent);font-weight:600}
+.num{width:62px}
+.mute{color:var(--mute);font-size:13px}
+#stage{background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;width:100%}
+#stage iframe{width:100%;height:100%;border:0;display:block}
+#now{font-size:17px}
+dialog{margin:auto;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:12px;padding:18px;width:min(440px,92vw)}
+dialog::backdrop{background:#000a}
+dialog input{width:100%;margin:10px 0}
+@media(max-width:1100px){body{height:auto;overflow:auto}main{grid-template-columns:1fr}ul{max-height:50vh}}
+</style>
+</head>
+<body>
+<header>
+<h1>🎤 Karaoke</h1>
+<button id="settingsBtn">⚙️ API Key</button>
+</header>
+<main>
+<section>
+<div class="row">
+<input id="search" class="grow" placeholder="ค้นหาชื่อเพลง / ศิลปิน">
+<button id="syncBtn">อัปเดตเพลง</button>
+</div>
+<div class="row">
+<select id="field" class="grow">
+<option value="all">ทั้งหมด</option>
+<option value="song">ชื่อเพลง</option>
+<option value="artist">ศิลปิน</option>
+</select>
+<button id="artistsBtn">รายชื่อศิลปิน</button>
+</div>
+<div id="status" class="mute"></div>
+<ul id="results"></ul>
+</section>
+<section>
+<div id="stage"><div id="player"></div></div>
+<div id="now"></div>
+<div class="row">
+<button id="prevBtn">⏮ ก่อนหน้า</button>
+<button id="restartBtn">↺ เริ่มใหม่</button>
+<button id="nextBtn" class="primary">ถัดไป ⏭</button>
+<button id="fullBtn">⛶ เต็มจอ</button>
+</div>
+<div class="row">
+<input id="link" class="grow" placeholder="วางลิงก์ YouTube">
+<input id="linkStart" class="num" type="number" min="0" value="0" title="เริ่มวินาทีที่">
+<button id="linkBtn">＋ เพิ่ม</button>
+</div>
+</section>
+<section>
+<div class="row">
+<select id="lists" class="grow"></select>
+</div>
+<div class="row">
+<button id="newBtn">＋ สร้าง</button>
+<button id="renameBtn">เปลี่ยนชื่อ</button>
+<button id="deleteBtn">ลบ</button>
+<button id="playBtn" class="primary">▶ เล่นทั้งหมด</button>
+</div>
+<ul id="queue"></ul>
+</section>
+</main>
+<dialog id="settings">
+<div>YouTube Data API Key</div>
+<input id="key" type="password" autocomplete="off">
+<div class="row">
+<button id="saveKey" class="primary">บันทึก</button>
+<button id="closeKey">ปิด</button>
+</div>
+</dialog>
+<script>
+const HANDLE="@gmmkaraoke",CHANNEL_START=15;
+const $=id=>document.getElementById(id);
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
+const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{$("status").textContent="บันทึกข้อมูลในเครื่องไม่สำเร็จ"}};
+
+let apiKey=load("kk_key","");
+let songs=load("kk_songs",[]);
+let channelId=load("kk_channel","");
+let lists=load("kk_lists",[{name:"Playlist 1",items:[]}]);
+let active=Math.min(load("kk_active",0),lists.length-1);
+let player,ready=false,pending=null,current=null,playing={list:null,index:-1},errors=0;
+
+async function api(path,params){
+  const res=await fetch("https://www.googleapis.com/youtube/v3/"+path+"?"+new URLSearchParams({...params,key:apiKey}));
+  const data=await res.json();
+  if(!res.ok)throw new Error(data.error?.message||res.status);
+  return data;
+}
+
+async function sync(){
+  if(!apiKey){$("settings").showModal();return}
+  $("syncBtn").disabled=true;
+  try{
+    const ch=await api("channels",{part:"contentDetails",forHandle:HANDLE});
+    if(!ch.items?.length)throw new Error("ไม่พบช่อง");
+    channelId=ch.items[0].id;
+    const uploads=ch.items[0].contentDetails.relatedPlaylists.uploads;
+    const found=[];
+    let token="";
+    do{
+      const page=await api("playlistItems",{part:"snippet",playlistId:uploads,maxResults:50,pageToken:token});
+      for(const it of page.items){
+        const t=it.snippet.title;
+        if(t!=="Private video"&&t!=="Deleted video")found.push({id:it.snippet.resourceId.videoId,title:t});
+      }
+      token=page.nextPageToken||"";
+      $("status").textContent="กำลังโหลด "+found.length+" เพลง";
+    }while(token);
+    songs=found;
+    index=null;
+    save("kk_songs",songs);
+    save("kk_channel",channelId);
+    renderResults();
+  }catch(e){
+    $("status").textContent="โหลดไม่สำเร็จ: "+e.message;
+  }
+  $("syncBtn").disabled=false;
+}
+
+const norm=s=>s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,"");
+
+function parse(title){
+  const clean=title.replace(/[\[(【][^\[\]()【】]*karaoke[^\[\]()【】]*[\])】]/gi,"").replace(/^\s*คาราโอเกะ\s*/,"").trim();
+  const m=clean.match(/^(.*)\s[-–—]\s(.*)$/);
+  return m?{song:m[1].trim(),artist:m[2].trim()}:{song:clean||title,artist:""};
+}
+
+const label=title=>{const {song,artist}=parse(title);return artist?song+" - "+artist:song};
+
+let index=null,artistMode=false,picked="",limit=200;
+
+function getIndex(){
+  index??=songs.map(s=>{
+    const {song,artist}=parse(s.title);
+    return {...s,song,artist,keys:{all:norm(s.title),song:norm(song),artist:norm(artist)}};
+  }).sort((a,b)=>a.song.localeCompare(b.song,"th"));
+  return index;
+}
+
+function item(title,buttons,on){
+  const li=document.createElement("li");
+  if(on)li.className="on";
+  const span=document.createElement("span");
+  span.textContent=title;
+  li.append(span);
+  for(const [label,fn,hint] of buttons){
+    const b=document.createElement("button");
+    b.textContent=label;
+    b.title=hint;
+    b.onclick=fn;
+    li.append(b);
+  }
+  return li;
+}
+
+function more(total){
+  const li=document.createElement("li"),b=document.createElement("button");
+  b.textContent="แสดงเพิ่ม ("+(total-limit)+")";
+  b.className="grow";
+  b.onclick=()=>{limit+=200;renderResults()};
+  li.append(b);
+  return li;
+}
+
+function renderResults(){
+  const words=$("search").value.split(/\s+/).map(norm).filter(Boolean);
+  const field=$("field").value;
+  let rows,total;
+  if(artistMode){
+    const groups=new Map();
+    for(const s of getIndex()){
+      if(!s.artist)continue;
+      const g=groups.get(s.keys.artist)||{name:s.artist,key:s.keys.artist,count:0};
+      g.count++;
+      groups.set(g.key,g);
+    }
+    const hits=[...groups.values()].filter(g=>words.every(w=>g.key.includes(w))).sort((a,b)=>a.name.localeCompare(b.name,"th"));
+    total=hits.length;
+    $("status").textContent="ศิลปิน "+total+" ราย";
+    rows=hits.slice(0,limit).map(g=>item(g.name+" ("+g.count+")",[["›",()=>{
+      artistMode=false;
+      picked=g.key;
+      limit=200;
+      $("field").value="artist";
+      $("search").value=g.name;
+      renderResults();
+    },"ดูเพลง"]]));
+  }else{
+    const hits=getIndex().filter(s=>picked?s.keys.artist===picked:words.every(w=>s.keys[field].includes(w)));
+    total=hits.length;
+    $("status").textContent=songs.length?"พบ "+total+" จาก "+songs.length+" เพลง":"ยังไม่มีรายการเพลง";
+    rows=hits.slice(0,limit).map(s=>{
+      const song={id:s.id,title:s.title,start:CHANNEL_START};
+      return item(s.artist?s.song+" - "+s.artist:s.song,[
+        ["▶",()=>{playing={list:null,index:-1};play(song)},"เล่น"],
+        ["＋",()=>add(song),"เพิ่มเข้า playlist"]
+      ]);
+    });
+  }
+  if(total>limit)rows.push(more(total));
+  $("results").replaceChildren(...rows);
+  $("artistsBtn").classList.toggle("primary",artistMode);
+}
+
+function filterChanged(){
+  picked="";
+  limit=200;
+  renderResults();
+  $("results").scrollTop=0;
+}
+
+function persist(){
+  save("kk_lists",lists);
+  save("kk_active",active);
+}
+
+function add(song){
+  lists[active].items.push({...song});
+  persist();
+  renderLists();
+}
+
+function renderLists(){
+  $("lists").replaceChildren(...lists.map((l,i)=>new Option(l.name+" ("+l.items.length+")",i,false,i===active)));
+  const items=lists[active].items;
+  $("queue").replaceChildren(...items.map((s,i)=>item((i+1)+". "+label(s.title),[
+    ["▶",()=>playAt(i),"เล่น"],
+    ["↑",()=>move(i,-1),"เลื่อนขึ้น"],
+    ["↓",()=>move(i,1),"เลื่อนลง"],
+    ["✕",()=>remove(i),"ลบ"]
+  ],playing.list===lists[active]&&playing.index===i)));
+}
+
+function move(i,d){
+  const a=lists[active].items,j=i+d;
+  if(j<0||j>=a.length)return;
+  [a[i],a[j]]=[a[j],a[i]];
+  if(playing.list===lists[active]){
+    if(playing.index===i)playing.index=j;
+    else if(playing.index===j)playing.index=i;
+  }
+  persist();
+  renderLists();
+}
+
+function remove(i){
+  lists[active].items.splice(i,1);
+  if(playing.list===lists[active]&&i<=playing.index)playing.index--;
+  persist();
+  renderLists();
+}
+
+function play(song){
+  current=song;
+  $("now").textContent=label(song.title);
+  renderLists();
+  if(!ready){pending=song;return}
+  player.loadVideoById({videoId:song.id,startSeconds:song.start});
+}
+
+function playAt(i,list=lists[active]){
+  if(i<0||i>=list.items.length)return;
+  playing={list,index:i};
+  play(list.items[i]);
+}
+
+function step(d){
+  if(playing.list)playAt(playing.index+d,playing.list);
+  else if(d>0)playAt(0);
+}
+
+function parseId(url){
+  try{
+    const u=new URL(url.trim());
+    const host=u.hostname.replace(/^(www|m|music)\./,"");
+    let id="";
+    if(host==="youtu.be")id=u.pathname.slice(1);
+    else if(host==="youtube.com")id=u.searchParams.get("v")||(u.pathname.match(/^\/(shorts|embed|live)\/([^/?]+)/)||[])[2];
+    return /^[\w-]{11}$/.test(id||"")?id:null;
+  }catch{return null}
+}
+
+async function addLink(){
+  const id=parseId($("link").value);
+  if(!id){alert("ลิงก์ไม่ถูกต้อง");return}
+  if(!apiKey){$("settings").showModal();return}
+  try{
+    const data=await api("videos",{part:"snippet,status",id});
+    const v=data.items?.[0];
+    if(!v){alert("ไม่พบคลิป");return}
+    if(!v.status.embeddable){alert("คลิปนี้ไม่อนุญาตให้เล่นนอก YouTube");return}
+    const start=v.snippet.channelId===channelId?CHANNEL_START:Math.max(0,Number($("linkStart").value)||0);
+    add({id,title:v.snippet.title,start});
+    $("link").value="";
+    $("linkStart").value=0;
+  }catch(e){alert("เพิ่มไม่สำเร็จ: "+e.message)}
+}
+
+window.onYouTubeIframeAPIReady=()=>{
+  player=new YT.Player("player",{
+    playerVars:{rel:0,playsinline:1,origin:location.origin},
+    events:{
+      onReady:()=>{ready=true;if(pending){play(pending);pending=null}},
+      onStateChange:e=>{
+        if(e.data===YT.PlayerState.PLAYING)errors=0;
+        if(e.data===YT.PlayerState.ENDED&&playing.list)step(1);
+      },
+      onError:()=>{
+        $("now").textContent="เล่นคลิปนี้ไม่ได้: "+(current?.title||"");
+        if(playing.list&&++errors<=3)setTimeout(()=>step(1),2000);
+      }
+    }
+  });
+};
+
+$("search").oninput=filterChanged;
+$("field").onchange=()=>{artistMode=false;filterChanged()};
+$("artistsBtn").onclick=()=>{artistMode=!artistMode;$("search").value="";filterChanged()};
+$("syncBtn").onclick=sync;
+$("settingsBtn").onclick=()=>{$("key").value=apiKey;$("settings").showModal()};
+$("closeKey").onclick=()=>$("settings").close();
+$("saveKey").onclick=()=>{apiKey=$("key").value.trim();save("kk_key",apiKey);$("settings").close();if(apiKey&&!songs.length)sync()};
+$("prevBtn").onclick=()=>step(-1);
+$("nextBtn").onclick=()=>step(1);
+$("restartBtn").onclick=()=>{if(current)play(current)};
+$("fullBtn").onclick=()=>$("stage").requestFullscreen();
+$("linkBtn").onclick=addLink;
+$("playBtn").onclick=()=>playAt(0);
+$("lists").onchange=e=>{active=Number(e.target.value);persist();renderLists()};
+$("newBtn").onclick=()=>{
+  const name=prompt("ชื่อ playlist","Playlist "+(lists.length+1))?.trim();
+  if(!name)return;
+  lists.push({name,items:[]});
+  active=lists.length-1;
+  persist();
+  renderLists();
+};
+$("renameBtn").onclick=()=>{
+  const name=prompt("ชื่อใหม่",lists[active].name)?.trim();
+  if(!name)return;
+  lists[active].name=name;
+  persist();
+  renderLists();
+};
+$("deleteBtn").onclick=()=>{
+  if(!confirm("ลบ "+lists[active].name+" ?"))return;
+  if(playing.list===lists[active])playing={list:null,index:-1};
+  lists.splice(active,1);
+  if(!lists.length)lists.push({name:"Playlist 1",items:[]});
+  active=0;
+  persist();
+  renderLists();
+};
+
+renderResults();
+renderLists();
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
