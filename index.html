@@ -482,6 +482,7 @@ async function addChannel(){
   if(!link)return;
   const label=prompt("ชื่อค่าย")?.trim();
   if(!label||isGmm({label}))return;
+  const only=confirm("ดึงเฉพาะคลิปที่ชื่อมี karaoke หรือ คาราโอเกะ\nตกลง = เฉพาะคาราโอเกะ   ยกเลิก = ทุกคลิป");
   $("otherBtn").disabled=true;
   try{
     const text=decodeURIComponent(link);
@@ -497,14 +498,14 @@ async function addChannel(){
       const page=await api("playlistItems",{part:"snippet",playlistId:uploads,maxResults:50,pageToken:token});
       for(const it of page.items){
         const t=it.snippet.title;
-        if(t!=="Private video"&&t!=="Deleted video")found.push({id:it.snippet.resourceId.videoId,title:t,label});
+        if(t!=="Private video"&&t!=="Deleted video"&&(!only||/karaoke|คาราโอเกะ/i.test(t)))found.push({id:it.snippet.resourceId.videoId,title:t,label});
       }
       token=page.nextPageToken||"";
       $("status").textContent="กำลังโหลด "+found.length+" เพลง";
     }while(token);
     const shared=await readShared();
     const gmm=(shared||songs).filter(isGmm);
-    const rest=merge(songs,shared).filter(x=>!isGmm(x)&&x.label!==label);
+    const rest=merge(songs,shared).filter(x=>!isGmm(x));
     const seen=new Set([...gmm,...rest].map(x=>x.id));
     const added=found.filter(x=>!seen.has(x.id));
     songs=[...gmm,...rest,...added];
