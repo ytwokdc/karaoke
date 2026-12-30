@@ -33,6 +33,7 @@ button.rec{background:#d92d20;border-color:#d92d20;color:#fff}
 #takes li.new{background:#ff4f8b22}
 main>section:nth-child(2){overflow-y:auto}
 #stage{flex:none}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .mute{color:var(--mute);font-size:13px}
 #stage{background:#000;border-radius:10px;overflow:hidden;aspect-ratio:16/9;width:100%}
 #stage iframe{width:100%;height:100%;border:0;display:block}
@@ -64,6 +65,7 @@ dialog input{width:100%;margin:10px 0}
 </div>
 <div id="status" class="mute"></div>
 <ul id="results"></ul>
+<button id="allOut">⬇ ส่งออกเพลงทั้งช่องเป็น Excel</button>
 </section>
 <section>
 <div id="stage"><div id="player"></div></div>
@@ -103,7 +105,7 @@ dialog input{width:100%;margin:10px 0}
 <button id="playBtn" class="primary">▶ เล่นทั้งหมด</button>
 </div>
 <ul id="queue"></ul>
-<div class="row">
+<div class="pair">
 <button id="exportBtn" class="grow">⬇ สำรอง playlist</button>
 <button id="importBtn" class="grow">⬆ นำเข้า playlist</button>
 <button id="xlsxOut" class="grow">⬇ ส่งออก Excel</button>
@@ -426,6 +428,38 @@ async function importExcel(file){
   }catch{alert("ไฟล์ไม่ถูกต้อง")}
 }
 
+function exportAll(){
+  if(!window.XLSX){alert("โหลดระบบ Excel ไม่สำเร็จ");return}
+  if(!songs.length){alert("ยังไม่มีรายการเพลง กด อัปเดตเพลง ก่อน");return}
+  const rows=getIndex().map((s,i)=>({"ลำดับ":i+1,"ชื่อเพลง":s.song,"ศิลปิน":s.artist,"ชื่อคลิป":s.title,"ลิงก์":"https://www.youtube.com/watch?v="+s.id}));
+  const sheet=XLSX.utils.json_to_sheet(rows);
+  sheet["!cols"]=[8,36,24,60,46].map(wch=>({wch}));
+  const book=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(book,sheet,"GMM");
+  XLSX.writeFile(book,"songs.xlsx",{compression:true});
+}
+
+async function loadShared(){
+  if(!window.XLSX)return;
+  try{
+    const res=await fetch("songs.xlsx",{cache:"no-cache"});
+    if(!res.ok)return;
+    const book=XLSX.read(await res.arrayBuffer());
+    const found=[];
+    for(const r of XLSX.utils.sheet_to_json(book.Sheets[book.SheetNames[0]])){
+      const id=parseId(String(r["ลิงก์"]||""));
+      if(id&&r["ชื่อคลิป"])found.push({id,title:String(r["ชื่อคลิป"])});
+    }
+    if(!found.length)return;
+    songs=found;
+    index=null;
+    save("kk_songs",songs);
+    renderResults();
+  }catch{}
+}
+
+$("allOut").onclick=exportAll;
+if(!apiKey||!songs.length)loadShared();
 $("xlsxOut").onclick=exportExcel;
 $("xlsxIn").onclick=()=>$("xlsxFile").click();
 $("xlsxFile").onchange=e=>{const f=e.target.files[0];if(f)importExcel(f);e.target.value=""};
