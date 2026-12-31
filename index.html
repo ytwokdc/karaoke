@@ -425,8 +425,9 @@ function fsRender(){
     b.textContent="เพิ่มเข้าคิวเพลง";
     b.onclick=()=>{
       addQueue(toSong(s));
-      b.textContent="เพิ่มแล้ว";
-      b.disabled=true;
+      $("fsPanel").hidden=true;
+      $("fsSearch").value="";
+      $("fsList").replaceChildren();
     };
     li.append(b);
     return li;
