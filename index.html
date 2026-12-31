@@ -66,8 +66,10 @@ li small{display:block;color:var(--mute);font-size:12px}
 #stage:fullscreen #fsUI{display:block}
 .fsb{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:42px;padding:0 16px;border-radius:999px;background:#0008;color:#fff;font-size:16px;opacity:.55;transition:opacity .2s}
 .fsb:hover,.fsb:focus-visible{opacity:1}
-#fsMenu{position:absolute;top:84px;left:50%;transform:translateX(-50%);background:var(--grad);opacity:.92;box-shadow:0 8px 22px -8px #8b6cff;font-weight:600}
-#fsRight{position:absolute;top:14px;right:16px;display:flex;gap:10px}
+#fsMenu{position:absolute;top:84px;left:50%;transform:translateX(-50%)}
+#fsUI .fsb{background:var(--grad);opacity:.92;box-shadow:0 8px 22px -8px #8b6cff;font-weight:600}
+#fsUI .fsb:hover{opacity:1}
+#fsRight{position:absolute;top:84px;right:16px;display:flex;gap:10px}
 #fsPanel{pointer-events:auto;position:absolute;top:136px;left:50%;transform:translateX(-50%);width:min(760px,70vw);max-height:calc(50vh - 136px);min-height:0;display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:20px;background:#15121fe6}
 #fsSearch{width:100%;font-size:22px;color:#201c35}
 #fsList li{font-size:19px;gap:12px}
@@ -131,7 +133,7 @@ dialog input{width:100%;margin:12px 0}
 <button class="btn round" id="restartBtn" title="เริ่มใหม่" aria-label="เริ่มใหม่"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/></svg></button>
 <button class="btn round" id="prevBtn" title="ก่อนหน้า" aria-label="ก่อนหน้า"><svg viewBox="0 0 24 24"><path d="M18 6 9 12l9 6zM6 6v12"/></svg></button>
 <button class="btn round primary" id="nextBtn" title="ถัดไป" aria-label="ถัดไป"><svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6zM18 6v12"/></svg></button>
-<button class="btn round" id="fullBtn" title="เต็มจอ" aria-label="เต็มจอ"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg></button>
+<button class="btn primary" id="fullBtn"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>ขยายเต็มจอ</button>
 <button class="btn" id="recToggle"><svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>บันทึกเสียง</button>
 </div>
 </div>
