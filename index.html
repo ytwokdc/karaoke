@@ -60,6 +60,20 @@ li small{display:block;color:var(--mute);font-size:12px}
 #stage{flex:none;aspect-ratio:16/9;width:100%;border-radius:22px;overflow:hidden;background:linear-gradient(145deg,#2a2347,#15121f);box-shadow:0 24px 50px -24px #3b2f7a99}
 #stage iframe{width:100%;height:100%;border:0;display:block}
 .center>.card{flex:none}
+#stage{position:relative}
+#stage:fullscreen{border-radius:0;aspect-ratio:auto}
+#fsUI{display:none;position:absolute;inset:0;pointer-events:none;color:#fff}
+#stage:fullscreen #fsUI{display:block}
+.fsb{pointer-events:auto;display:inline-flex;align-items:center;justify-content:center;gap:8px;height:42px;padding:0 16px;border-radius:999px;background:#0008;color:#fff;font-size:16px;opacity:.55;transition:opacity .2s}
+.fsb:hover,.fsb:focus-visible{opacity:1}
+#fsMenu{position:absolute;top:14px;left:50%;transform:translateX(-50%)}
+#fsRight{position:absolute;top:14px;right:16px;display:flex;gap:10px}
+#fsPanel{pointer-events:auto;position:absolute;top:66px;left:50%;transform:translateX(-50%);width:min(760px,70vw);max-height:calc(48vh - 66px);display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:20px;background:#15121fe6}
+#fsSearch{width:100%;font-size:22px;color:#201c35}
+#fsList li{font-size:19px;gap:12px}
+#fsList li:hover{background:#ffffff1a}
+#fsList li small{font-size:15px;color:#c9c5dd}
+#fsList .btn{font-size:16px;flex:none}
 #now{font-size:18px;font-weight:700;line-height:1.4}
 .controls{display:flex;align-items:center;justify-content:center;gap:12px;position:relative;flex-wrap:wrap}
 label{display:flex;align-items:center;gap:8px;flex:1;min-width:150px;color:var(--mute);font-size:12.5px;white-space:nowrap}
@@ -98,7 +112,19 @@ dialog input{width:100%;margin:12px 0}
 <ul id="results"></ul>
 </section>
 <div class="center">
-<div id="stage"><div id="player"></div></div>
+<div id="stage"><div id="player"></div>
+<div id="fsUI">
+<button class="fsb" id="fsMenu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>เมนู</button>
+<div id="fsRight">
+<button class="fsb" id="fsSkip"><svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6zM18 6v12"/></svg>ข้ามเพลง</button>
+<button class="fsb" id="fsExit"><svg viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>หน้าจอหลัก</button>
+</div>
+<div id="fsPanel" hidden>
+<input id="fsSearch" type="search" placeholder="ค้นหาชื่อเพลง หรือศิลปิน" autocomplete="off">
+<ul id="fsList"></ul>
+</div>
+</div>
+</div>
 <div class="card">
 <div><div id="now">เลือกเพลงเพื่อเริ่มร้อง</div><div class="muted" id="nowArtist"></div></div>
 <div class="controls">
@@ -381,6 +407,33 @@ function addAll(hits){
   alert("เพิ่มแล้ว "+fresh.length+" เพลง");
 }
 
+function addQueue(song){
+  add(song);
+  const list=lists[active],last=list.items.length-1;
+  if(!current||(ready&&player.getPlayerState()===0))playAt(last);
+  else if(!playing.list)playing={list,index:last-1,off:true};
+}
+
+function fsRender(){
+  const words=$("fsSearch").value.split(/\s+/).map(norm).filter(Boolean);
+  const hits=words.length?getIndex().filter(s=>words.every(w=>s.keys.all.includes(w))).slice(0,50):[];
+  const rows=hits.map(s=>{
+    const li=item(s.song,[],false,s.artist),b=document.createElement("button");
+    b.className="btn primary";
+    b.textContent="เพิ่มเข้าคิวเพลง";
+    b.onclick=()=>{
+      addQueue(toSong(s));
+      b.textContent="เพิ่มแล้ว";
+      b.disabled=true;
+    };
+    li.append(b);
+    return li;
+  });
+  if(words.length&&!rows.length)rows.push(item("ไม่พบเพลง",[]));
+  $("fsList").replaceChildren(...rows);
+  $("fsList").scrollTop=0;
+}
+
 function renderLists(){
   $("lists").replaceChildren(...lists.map((l,i)=>new Option(l.name+" ("+l.items.length+")",i,false,i===active)));
   const items=lists[active].items;
@@ -391,7 +444,7 @@ function renderLists(){
       ["up",()=>move(i,-1),"เลื่อนขึ้น"],
       ["down",()=>move(i,1),"เลื่อนลง"],
       ["x",()=>remove(i),"ลบ"]
-    ],playing.list===lists[active]&&playing.index===i,artist,String(i+1));
+    ],playing.list===lists[active]&&!playing.off&&playing.index===i,artist,String(i+1));
   }));
 }
 
@@ -931,7 +984,7 @@ renderTakes();
 
 window.onYouTubeIframeAPIReady=()=>{
   player=new YT.Player("player",{
-    playerVars:{rel:0,playsinline:1,origin:location.origin},
+    playerVars:{rel:0,playsinline:1,fs:0,origin:location.origin},
     events:{
       onReady:()=>{ready=true;if(pending){play(pending);pending=null}},
       onStateChange:e=>{
@@ -972,6 +1025,19 @@ $("nextBtn").onclick=()=>step(1);
 $("restartBtn").onclick=()=>{if(current)play(current)};
 $("fullBtn").onclick=()=>$("stage").requestFullscreen();
 $("linkBtn").onclick=addLink;
+$("fsMenu").onclick=()=>{
+  $("fsPanel").hidden=!$("fsPanel").hidden;
+  if(!$("fsPanel").hidden)$("fsSearch").focus();
+};
+$("fsSearch").oninput=fsRender;
+$("fsSkip").onclick=()=>step(1);
+$("fsExit").onclick=()=>document.exitFullscreen();
+document.addEventListener("fullscreenchange",()=>{
+  if(document.fullscreenElement)return;
+  $("fsPanel").hidden=true;
+  $("fsSearch").value="";
+  $("fsList").replaceChildren();
+});
 $("playBtn").onclick=()=>playAt(0);
 $("lists").onchange=e=>{active=Number(e.target.value);persist();renderLists()};
 $("newBtn").onclick=()=>{
