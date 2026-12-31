@@ -326,6 +326,16 @@ function more(total){
   return li;
 }
 
+function ranked(list,words,key){
+  if(!words.length)return list;
+  const q=words.join("");
+  const rank=x=>{
+    const k=key(x);
+    return k===q?0:k.startsWith(q)?1:k.startsWith(words[0])?2:words.every(w=>k.includes(w))?3:4;
+  };
+  return list.map(x=>[rank(x),x]).sort((a,b)=>a[0]-b[0]).map(x=>x[1]);
+}
+
 function renderResults(){
   const words=$("search").value.split(/\s+/).map(norm).filter(Boolean);
   let rows,total,all=[];
@@ -339,7 +349,7 @@ function renderResults(){
       g.count++;
       groups.set(g.key,g);
     }
-    const hits=[...groups.values()].filter(g=>words.every(w=>g.key.includes(w))).sort((a,b)=>a.name.localeCompare(b.name,"th"));
+    const hits=ranked([...groups.values()].filter(g=>words.every(w=>g.key.includes(w))).sort((a,b)=>a.name.localeCompare(b.name,"th")),words,g=>g.key);
     total=hits.length;
     $("status").textContent=field==="label"?"สังกัด "+total+" สังกัด":"ศิลปิน "+total+" ราย";
     rows=hits.slice(0,limit).map(g=>item(g.name,[["next",()=>{
@@ -349,7 +359,7 @@ function renderResults(){
       $("results").scrollTop=0;
     },"ดูเพลง"]],false,g.count+" เพลง"));
   }else{
-    const hits=getIndex().filter(s=>picked?s.keys[field]===picked:words.every(w=>s.keys[field].includes(w)));
+    const hits=picked?getIndex().filter(s=>s.keys[field]===picked):ranked(getIndex().filter(s=>words.every(w=>s.keys[field].includes(w))),words,s=>s.keys.song);
     total=hits.length;
     if(picked||words.length)all=hits;
     $("status").textContent=songs.length?"พบ "+total+" จาก "+songs.length+" เพลง":"ยังไม่มีรายการเพลง";
@@ -428,7 +438,7 @@ function addQueue(song){
 
 function fsRender(){
   const words=$("fsSearch").value.split(/\s+/).map(norm).filter(Boolean);
-  const hits=words.length?getIndex().filter(s=>words.every(w=>s.keys.all.includes(w))).slice(0,50):[];
+  const hits=words.length?ranked(getIndex().filter(s=>words.every(w=>s.keys.all.includes(w))),words,s=>s.keys.song).slice(0,50):[];
   const rows=hits.map(s=>{
     const li=item(s.song,[],false,s.artist),b=document.createElement("button");
     b.className="btn primary";
