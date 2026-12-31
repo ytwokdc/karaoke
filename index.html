@@ -78,6 +78,7 @@ li small{display:block;color:var(--mute);font-size:12px}
 #fsQueueList li small,#fsQueueList li i{font-size:14px;color:#c9c5dd}
 #fsQueueList .mini{width:38px;height:38px;background:#ffffff1f;color:#fff}
 #fsQueueList .mini svg{width:19px;height:19px}
+#fsQueueList .mini:disabled{opacity:.25;cursor:default}
 #fsSearch{width:100%;font-size:22px;color:#201c35}
 #fsList li{font-size:19px;gap:12px}
 #fsList li:hover{background:#ffffff1a}
@@ -123,7 +124,7 @@ dialog input{width:100%;margin:12px 0}
 <div class="center">
 <div id="stage"><div id="player"></div>
 <div id="fsUI">
-<button class="fsb" id="fsMenu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>เมนู</button>
+<button class="fsb" id="fsMenu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>ค้นหาเพลง</button>
 <div id="fsRight">
 <button class="fsb" id="fsQueueBtn"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>ดูรายการเพลง</button>
 <button class="fsb" id="fsSkip"><svg viewBox="0 0 24 24"><path d="m6 6 9 6-9 6zM18 6v12"/></svg>ข้ามเพลง</button>
@@ -422,7 +423,7 @@ function addQueue(song){
   add(song);
   const list=lists[active],last=list.items.length-1;
   if(!current||(ready&&player.getPlayerState()===0))playAt(last);
-  else if(!playing.list)playing={list,index:last-1,off:true};
+  else if(!playing.list){playing={list,index:last-1,off:true};renderLists()}
 }
 
 function fsRender(){
@@ -448,12 +449,23 @@ function fsRender(){
 
 function fsRenderQueue(){
   const list=lists[active],same=playing.list===list;
-  const rows=list.items.map((s,i)=>{
-    const {song,artist}=parse(s.title);
-    return item(song,[
+  const inList=same&&!playing.off&&!!list.items[playing.index];
+  const first=same?playing.index+1:0;
+  const now=inList?list.items[playing.index]:current;
+  const rows=[];
+  if(now){
+    const {song,artist}=parse(now.title);
+    rows.push(item(song,[],true,["กำลังเล่น",artist].filter(Boolean).join(" · ")));
+  }
+  list.items.slice(first).forEach((s,n)=>{
+    const i=first+n,{song,artist}=parse(s.title);
+    const li=item(song,[
       ["up",()=>move(i,-1),"เลื่อนขึ้น"],
       ["down",()=>move(i,1),"เลื่อนลง"]
-    ],same&&!playing.off&&playing.index===i,same&&i===playing.index+1?["เพลงต่อไป",artist].filter(Boolean).join(" · "):artist,String(i+1));
+    ],false,artist,String(n+1));
+    li.querySelector(".up").disabled=n===0;
+    li.querySelector(".down").disabled=i===list.items.length-1;
+    rows.push(li);
   });
   if(!rows.length)rows.push(item("ยังไม่มีเพลงในคิว",[]));
   const top=$("fsQueueList").scrollTop;
